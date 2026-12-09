@@ -6,6 +6,9 @@
 # between the workshops, so no agent credentials are needed. Launching the
 # workshops needs network access, and Workshop must be able to create its
 # ZFS pool: run this on a host or in an LXD VM, not in a nested container.
+# Run it from a login session, or turn on lingering first (`loginctl
+# enable-linger`): otherwise systemd stops the user manager that the
+# `workshop` snap runs in, which ends long calls.
 #
 #   cargo build && tests/e2e/run.sh [path/to/blind-orchestrator]
 #
@@ -65,6 +68,19 @@ remove_workshops() {
     if [ -d "$root/$name/.workshop" ]; then
       workshop remove -p "$root/$name" "$name" >/dev/null 2>&1 || true
     fi
+  done
+}
+
+# launch <name>: the SDK store sometimes resets connections mid-launch, and
+# a fresh launch after removing the half-made workshop succeeds.
+launch() {
+  local name=$1 attempt=1
+  until workshop launch -p "$root/$name" "$name"; do
+    [ "$attempt" -lt 3 ] || fail "could not launch the $name workshop"
+    printf 'Launching %s failed; retrying.\n' "$name" >&2
+    workshop remove -p "$root/$name" "$name" >/dev/null 2>&1 || true
+    sleep $((attempt * 15))
+    attempt=$((attempt + 1))
   done
 }
 
@@ -131,8 +147,8 @@ cat >"$config" <<EOF
 EOF
 
 step "Launching the workshops"
-workshop launch -p "$root/dev" dev
-workshop launch -p "$root/review" review
+launch dev
+launch review
 workshop list -p "$root/dev"
 workshop list -p "$root/review"
 
@@ -227,7 +243,7 @@ assert_eq "$(git -C "$trusted" log --format='%an <%ae> %cn|%s' origin/main..alex
 Alex <alex@example.com> Alex|Add a greeting" "re-authored commits"
 assert_eq "$(git -C "$trusted" diff --name-only origin/main alex/abc-1)" hello.txt "files on the branch"
 assert_eq "$(git -C "$trusted" show alex/abc-1:hello.txt)" "hello world" "hello.txt"
-if git -C "$trusted" log -p origin/main..alex/abc-1 | grep -qiE 'copilot|co-authored'; then
+if grep -qiE 'copilot|co-authored' <<<"$(git -C "$trusted" log -p origin/main..alex/abc-1)"; then
   fail "a telltale reached the trusted clone"
 fi
 assert_eq "$(git -C "$root/review/src" rev-parse origin/alex/abc-1)" "$v2" "review: origin/alex/abc-1"

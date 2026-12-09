@@ -3,7 +3,7 @@
 IMPORTANT: Read the `.kb/agents.md` file.
 
 - [.kb/agents.md](.kb/agents.md) - Structure and rules of the knowledge base. You MUST read this file.
-- [.kb/orchestrator.md](.kb/orchestrator.md) - The blind-orchestrator crate: laws, module map, step machine, definitions contract, agent stop, verified Workshop facts, testing (unit, E2E in an LXD VM).
+- [.kb/orchestrator.md](.kb/orchestrator.md) - The blind-orchestrator crate: laws, module map, step machine, definitions contract, agent stop, verified Workshop facts, testing (unit, E2E in an LXD VM, GitHub Actions).
 
 # Blind loop - Host Orchestrator App
 

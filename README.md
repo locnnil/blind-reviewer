@@ -1,5 +1,7 @@
 # blind-reviewer
 
+[![CI](https://github.com/locnnil/blind-reviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/locnnil/blind-reviewer/actions/workflows/ci.yml)
+[![E2E](https://github.com/locnnil/blind-reviewer/actions/workflows/e2e.yml/badge.svg)](https://github.com/locnnil/blind-reviewer/actions/workflows/e2e.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
@@ -252,6 +254,8 @@ ABC-1: approved, ready to merge
 ```
 
 `run` takes every unfinished ticket in ID order (`ABC-2` before `ABC-10`), and `run ABC-1` takes just that one. An agent turn prints one line when it starts and nothing more until it ends, which can take a while. The example configuration allows 45 minutes per implementer turn and 30 minutes per review. To follow along, see [Watching a ticket](#watching-a-ticket).
+
+Start it from a login session, such as a terminal or SSH. Outside one, for example from cron, run `loginctl enable-linger` first. Otherwise systemd can stop your user manager during a turn, which ends the `workshop` call, and the turn fails with `exited with 143`.
 
 ### 7. Land the branch
 
@@ -577,7 +581,11 @@ The end-to-end test takes ticket `ABC-1` through two review rounds with the real
 cargo build && tests/e2e/run.sh
 ```
 
-It needs network access, and a machine where Workshop can create its ZFS pool: a host or an LXD VM, not a nested container. Everything goes under `E2E_ROOT`, which defaults to `~/blind-e2e`. The workshops are kept after a failure. After a successful run they're removed, unless you set `E2E_KEEP=1`.
+It needs network access, and a machine where Workshop can create its ZFS pool: a host or an LXD VM, not a nested container. Like `run`, it needs a login session or lingering. Everything goes under `E2E_ROOT`, which defaults to `~/blind-e2e`. The workshops are kept after a failure. After a successful run they're removed, unless you set `E2E_KEEP=1`.
+
+GitHub Actions runs all of these on every push to `main` and every pull request, and you can start the workflows by hand from the Actions tab:
+- [ci.yml](.github/workflows/ci.yml) runs the four checks above. It runs `cargo test` on both stable Rust and 1.88, the minimum supported version.
+- [e2e.yml](.github/workflows/e2e.yml) runs the end-to-end test on a hosted Ubuntu 26.04 runner, which is a VM, after it loads ZFS and installs LXD and Workshop. It also runs weekly, so a Workshop release that breaks the orchestrator shows up.
 
 ```text
 src/
@@ -597,6 +605,7 @@ src/
 examples/                    configuration, workshop definitions, a ticket
 templates/                   built-in persona instructions
 tests/e2e/                   end-to-end test with fake agents
+.github/workflows/           CI: checks, unit tests and the end-to-end test
 .workshop/dev.yaml           a workshop for developing this project
 ```
 

@@ -1,0 +1,105 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so a Workshop release that breaks what the orchestrator relies on shows up.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  e2e:
+    name: End-to-end test with Workshop
+    # A hosted runner is a VM, so Workshop can create its ZFS pool there.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Load the ZFS module
+        # Workshop keeps workshops in a ZFS pool, and Ubuntu packages the module per kernel.
+        run: |
+          if ! sudo modprobe zfs; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q "linux-main-modules-zfs-$(uname -r)"
+            sudo modprobe zfs
+          fi
+
+      - name: Install LXD
+        run: |
+          if snap list lxd >/dev/null 2>&1; then
+            sudo snap refresh lxd --channel=6/stable
+          else
+            sudo snap install lxd --channel=6/stable
+          fi
+          sudo lxd waitready
+          sudo lxd init --auto
+
+      - name: Let the workshops through Docker's firewall
+        # Docker sets the FORWARD policy to DROP, which cuts LXD's bridges off the network.
+        run: |
+          for ipt in iptables ip6tables; do
+            sudo "$ipt" -nL DOCKER-USER >/dev/null 2>&1 || continue
+            for bridge in lxdbr0 workshopbr0; do
+              sudo "$ipt" -I DOCKER-USER -i "$bridge" -j ACCEPT
+              sudo "$ipt" -I DOCKER-USER -o "$bridge" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+            done
+          done
+
+      - name: Install Workshop
+        # The snap store sometimes resets connections.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if sudo snap install workshop --classic; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
+          workshop --version
+
+      - name: Keep the runner's systemd user manager running
+        # workshopd starts the caller's user manager on demand, and the snap runs each
+        # CLI call in a scope under it. Without a login session, systemd stops the
+        # manager seconds later and ends the calls still running.
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+
+      - name: Run the end-to-end test
+        run: tests/e2e/run.sh
+        env:
+          E2E_ROOT: ${{ runner.temp }}/blind-e2e
+
+      - name: Show the Workshop daemon log
+        if: failure()
+        run: sudo journalctl --no-pager --lines 300 --unit 'snap.workshop.*'
+
+      - name: Upload the test state
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-state
+          path: |
+            ${{ runner.temp }}/blind-e2e/last.err
+            ${{ runner.temp }}/blind-e2e/orch/state
+            ${{ runner.temp }}/blind-e2e/dev/logs
+          if-no-files-found: ignore
+          retention-days: 7

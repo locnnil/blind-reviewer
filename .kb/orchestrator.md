@@ -40,7 +40,7 @@ The actions in `examples/dev.yaml` and `examples/review.yaml` form a contract wi
 
 - Approved crates are tokio, serde, serde_json, thiserror and regex; ask before adding one. That is why `sha256.rs` exists.
 - No `unwrap`, `expect` or `unsafe` outside tests.
-- The MSRV is 1.88 (`rust-version` in `Cargo.toml`): let-chains and `slice::as_chunks` need it, and 1.87 fails. When raising it, update the README badge too.
+- The MSRV is 1.88 (`rust-version` in `Cargo.toml`): let-chains and `slice::as_chunks` need it, and 1.87 fails. When raising it, update the README badge and the test matrix in `.github/workflows/ci.yml` too.
 - The code must stay clean under `cargo fmt` and `cargo clippy --all-targets -- -D warnings`.
 
 
@@ -144,7 +144,7 @@ Hygiene, not a security boundary: anything that leaves the cgroup survives, such
 
 ## Verified Workshop 0.9.10 behaviour
 
-These facts were checked in an LXD VM and are re-checked by `tests/e2e/run.sh`.
+These facts were checked in an LXD VM and are re-checked by `tests/e2e/run.sh`, which also passes with 0.9.11.
 
 The CLI:
 - `launch -p <dir> <name>` reads `<dir>/.workshop/<name>.yaml`, and `base: ubuntu@26.04` works.
@@ -172,7 +172,8 @@ Checked by hand, with a deploy kit or a probe workshop; the E2E doesn't re-check
   - `~/.local/bin` comes first, then the SDK bins (`rust/bin`, then `opencode/bin` or `copilot/wrapper`), then the system directories.
   - So tools installed in `~/.local/bin` (and test fakes) shadow the SDKs.
 - **The `rust` SDK** ships `rustup`, and `~/.rustup` and `~/.cargo` are in the writable layer. Only `~/.cargo/registry` is a plug mount.
-- **Launch failures:** launch can fail with `connection reset by peer` from `api.pkg.store`, the SDK store. Retrying works.
+- **Launch failures:** launch can fail with `connection reset by peer` from `api.pkg.store`, the SDK store. Retrying works, and `run.sh` retries twice after a `workshop remove`.
+- **Callers without a login session** (0.9.11): for most CLI calls (`launch`, `run`, `list`, `info`, `remove`), workshopd runs `systemctl --machine=<uid>@.host --user show-environment`, which starts the caller's systemd user manager. The snap then runs the CLI in a `snap.workshop.workshop-<uuid>.scope` under that manager. With no session and no lingering (CI, cron, `sudo -u`), logind stops the manager 10 s after the query and SIGTERMs every CLI still running, so a long call exits 143. `loginctl enable-linger` prevents it.
 
 ## Agent CLI notes
 
@@ -204,6 +205,11 @@ Review contract:
   - In the VM, make `/home/ubuntu` owned by `ubuntu` if a disk was mounted under it before cloud-init created the user; otherwise snaps fail.
   - Retry `snap install` when the store connection resets.
   - Feed `</dev/null` to `workshop exec` inside heredoc-driven scripts, or it swallows the script.
+- GitHub Actions, in `.github/workflows/`:
+  - `ci.yml` runs fmt, Clippy, docs and `cargo test --locked` on stable and on the MSRV.
+  - `e2e.yml` runs `run.sh` on a hosted `ubuntu-26.04` runner, which is a VM, on pushes to `main`, pull requests, weekly and by hand.
+  - Before the test, `e2e.yml` loads ZFS: the runner's azure kernel lacks the module, so it installs `linux-main-modules-zfs-$(uname -r)`. Then it installs LXD `6/stable` with `lxd init --auto` and adds `DOCKER-USER` accept rules for `lxdbr0` and `workshopbr0`, because Docker sets the `FORWARD` policy to `DROP`. Last, it installs Workshop with retries and turns on lingering for the runner user (see the Workshop facts above).
+  - The whole workflow passed in a VM that mimics the runner: uid 1001, Docker, no login session. workshopd's sockets are mode 0666, so the runner needs no extra group, and git in the workshop accepts clones made by host uid 1001.
 
 ## Known limitations
 
