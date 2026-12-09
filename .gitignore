@@ -1,0 +1,6 @@
+target/
+# Created by `workshop launch` for this machine; Workshop says not to commit it.
+.workshop.lock
+# Local only: ticket backlogs and deploy kits name private repositories.
+/jira-tickets-reviewed.md
+/deploy/
