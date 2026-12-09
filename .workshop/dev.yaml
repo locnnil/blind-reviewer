@@ -1,0 +1,6 @@
+name: dev
+base: ubuntu@26.04
+sdks:
+  - name: copilot
+  - name: opencode
+  - name: rust
