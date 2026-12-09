@@ -1,0 +1,39 @@
+{
+  "state_dir": "~/blind/orch/state",
+  "tickets_dir": "~/blind/tickets",
+  "trusted_clone": "~/blind/orch/trusted",
+  "pin_manifest": "~/blind/orch/definitions.sha256",
+  "base_ref": "origin/main",
+  "implementer": { "name": "Alex", "email": "alex@example.com" },
+  "reviewer": { "name": "Sam", "email": "sam@example.com" },
+  "dev": {
+    "project": "~/blind/dev",
+    "workshop": "dev",
+    "agent": "copilot",
+    "credentials": [
+      { "env": "COPILOT_GITHUB_TOKEN", "keyring": { "service": "copilot", "account": "blind" } }
+    ],
+    "timeout_secs": 2700,
+    "transcript_dir": "/project/logs"
+  },
+  "review": {
+    "project": "~/blind/review",
+    "workshop": "review",
+    "agent": "opencode",
+    "credentials": [
+      { "env": "OPENAI_API_KEY", "keyring": { "service": "openai", "account": "blind" } }
+    ],
+    "timeout_secs": 1800
+  },
+  "loop": {
+    "max_rounds": 5,
+    "max_reopens": 2,
+    "lint_retries": 2,
+    "format_retries": 2,
+    "mismatch_retries": 1,
+    "commit_retries": 1,
+    "check_dirty": true,
+    "restore_between_tickets": false,
+    "fresh_final_review": false
+  }
+}

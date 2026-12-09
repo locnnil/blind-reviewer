@@ -1,0 +1,63 @@
+# The implementer's workshop. Copy to ~/blind/dev/.workshop/dev.yaml and
+# clone the repository to ~/blind/dev/src (it appears as /project/src).
+#
+# `blind-orchestrator pin` hashes every file under .workshop/ and the
+# orchestrator stops if any of them changes: the agent can write /project.
+# Review an edit, then pin again. Never `workshop refresh` from a definition
+# that changed behind your back.
+name: dev
+base: ubuntu@26.04
+sdks:
+  - name: copilot
+  # + the toolchain SDKs your repositories need
+actions:
+  # start <branch> <base>: a fresh branch for a new ticket.
+  start: |
+    git -C /project/src checkout -q -f -B "$1" "$2"
+
+  # implement [flags...] < prompt: one Copilot turn, JSONL on stdout. The
+  # orchestrator appends --session-id and --share, and passes the token
+  # with --env so it never appears in an argument list.
+  #
+  # The agent runs in the systemd user scope blind-agent.scope: `workshop
+  # run --timeout` ends only the top process, so whatever the agent started
+  # would outlive it. `stop` ends the whole scope. The fixed unit name also
+  # means a second agent cannot start while an old one lingers.
+  implement: |
+    cd /project/src
+    exec systemd-run --user --scope --unit=blind-agent --collect --quiet \
+      -p TimeoutStopSec=10 -- \
+      copilot -p "$(cat)" --allow-all-tools --deny-tool='shell(git push)' \
+      --no-ask-user --output-format json "$@"
+
+  # stop: ends the agent and everything it started (no-op if none runs).
+  # The orchestrator calls it after a timeout and before a run's first
+  # ticket. Processes that left the scope (root daemons started with sudo,
+  # units started with systemd-run) survive it: this is hygiene, not a
+  # security boundary.
+  stop: |
+    systemctl --user stop blind-agent.scope || [ $? -eq 5 ]
+
+  # status: what the implementer left uncommitted.
+  status: |
+    git -C /project/src status --short
+
+  # export-patches <base>: the branch as a patch series. The options undo
+  # format.* and diff.* settings in the agent-writable git config; the
+  # orchestrator still treats the output as untrusted.
+  export-patches: |
+    git -C /project/src -c diff.context=3 -c format.mboxrd=false \
+      -c i18n.logOutputEncoding=UTF-8 \
+      format-patch --stdout --binary --default-prefix --no-ext-diff \
+      --no-textconv --no-encode-email-headers --no-signature \
+      --no-cover-letter --no-base --no-attach --no-thread --no-notes \
+      --no-add-header --no-to --no-cc --no-from --subject-prefix=PATCH \
+      --no-signoff "$1"..HEAD
+
+  # import-bundle <branch> < bundle: the sanitized branch, re-authored by
+  # the implementer persona; work continues on top of it.
+  import-bundle: |
+    cat > /tmp/in.bundle
+    git -C /project/src fetch -q /tmp/in.bundle "$1"
+    git -C /project/src checkout -q -f -B "$1" FETCH_HEAD
+    rm -f /tmp/in.bundle

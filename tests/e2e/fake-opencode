@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Stand-in for OpenCode in end-to-end tests: installed as
+# /usr/local/bin/opencode inside the review workshop. It accepts
+# `run --agent review --auto --format json [--session ID] PROMPT`, checks
+# that only sanitized work arrived, and scripts the reviewer's side of
+# ticket ABC-1: request changes, then approve.
+set -euo pipefail
+
+session=ses_e2e
+
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\r'/\\r}
+  printf '"%s"' "$s"
+}
+
+answer() {
+  printf '{"type":"step_start","sessionID":"%s","part":{}}\n' "$session"
+  printf '{"type":"text","sessionID":"%s","part":{"type":"text","text":%s}}\n' "$session" "$(json_str "$1")"
+  printf '{"type":"step_finish","sessionID":"%s","part":{}}\n' "$session"
+}
+
+die() {
+  printf '{"type":"error","sessionID":"%s","error":{"name":"E2EError","data":{"message":%s}}}\n' \
+    "$session" "$(json_str "fake opencode: $*")"
+  echo "fake opencode: $*" >&2
+  exit 1
+}
+
+[ "${1:-}" = run ] || die "unsupported command ${1:-}"
+shift
+agent="" resume="" prompt=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --agent) agent=$2; shift ;;
+    -s | --session) resume=$2; shift ;;
+    --format | -m | --model | --dir | --title) shift ;;
+    --*) ;;
+    *) prompt=$1 ;;
+  esac
+  shift
+done
+
+[ "${OPENAI_API_KEY:-}" = e2e-sk-review ] || die "OPENAI_API_KEY did not arrive through --env"
+[ -z "${COPILOT_GITHUB_TOKEN:-}" ] || die "the implementer's token leaked into the review workshop"
+[ "$agent" = review ] || die "not the review agent"
+grep -q "^  edit: deny" "$HOME/.config/opencode/agents/review.md" || die "setup did not install the review agent"
+
+# Only the sanitized branch may arrive.
+[ ! -e AGENTS.md ] || die "AGENTS.md crossed"
+log=$(git log -p --format='%an <%ae> %cn <%ce>%n%B' origin/main..HEAD)
+if grep -qiE 'copilot|claude|gpt|co-authored' <<<"$log"; then
+  die "a telltale crossed"
+fi
+[ "$(git log --format='%an|%cn' origin/main..HEAD | sort -u)" = "Alex|Alex" ] ||
+  die "commits are not re-authored as Alex"
+
+if [ -z "$resume" ]; then
+  case $prompt in
+    *"Adds hello.txt with a greeting."*) ;;
+    *) die "first review without the MR description: ${prompt:0:300}" ;;
+  esac
+  [ "$(cat hello.txt)" = hello ] || die "unexpected hello.txt"
+  answer 'Two things.
+
+{"verdict":"request_changes","summary":"Close, but greet the world.","comments":[
+{"path":"hello.txt","line":1,"severity":"blocking","body":"Say hello to the world."},
+{"path":"hello.txt","line":1,"severity":"nit","body":"Capitalize it?"}]}'
+else
+  [ "$resume" = "$session" ] || die "resumed unknown session $resume"
+  case $prompt in
+    *"Alex: fixed: It greets the world now."*) ;;
+    *) die "second review without the reply: ${prompt:0:300}" ;;
+  esac
+  [ "$(cat hello.txt)" = "hello world" ] || die "the fix did not arrive"
+  answer '{"verdict":"approve","threads":[{"id":"c1","status":"resolved"}]}'
+fi

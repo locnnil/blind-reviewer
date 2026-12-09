@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Stand-in for the Copilot CLI in end-to-end tests: installed as
+# /usr/local/bin/copilot inside the dev workshop. It supports what the
+# orchestrator uses (`config includeCoAuthoredBy`, and `-p` with
+# --output-format json, --session-id and --share), checks what the real
+# agent would rely on, and scripts the implementer's side of ticket ABC-1.
+# ABC-2 sleeps forever, for the timeout path.
+set -euo pipefail
+
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\r'/\\r}
+  printf '"%s"' "$s"
+}
+
+# One JSONL turn: session start, the prompt, a progress line, the answer.
+answer() {
+  printf '{"type":"session.start","data":{"sessionId":%s}}\n' "$(json_str "$session")"
+  printf '{"type":"user.message","data":{"content":"(prompt)"}}\n'
+  printf '{"type":"assistant.message","data":{"content":"Let me look.","messageId":"m1","apiCallId":"a1"}}\n'
+  printf '{"type":"assistant.message","data":{"content":%s,"messageId":"m2","apiCallId":"a2"}}\n' "$(json_str "$1")"
+  if [ -n "$share" ]; then
+    printf '# Session %s\n\n%s\n' "$session" "$1" > "$share"
+  fi
+}
+
+die() {
+  printf '{"type":"session.error","data":{"message":%s}}\n' "$(json_str "fake copilot: $*")"
+  echo "fake copilot: $*" >&2
+  exit 1
+}
+
+if [ "${1:-}" = config ]; then
+  file="$HOME/.fake-copilot-include-co-authored-by"
+  [ "${2:-}" = includeCoAuthoredBy ] || die "unsupported config key ${2:-}"
+  if [ $# -ge 3 ]; then
+    printf '%s\n' "$3" > "$file"
+  else
+    cat "$file" 2>/dev/null || echo true
+  fi
+  exit 0
+fi
+
+prompt="" session="" share=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) prompt=$2; shift ;;
+    --session-id=*) session=${1#*=} ;;
+    --share=*) share=${1#*=} ;;
+  esac
+  shift
+done
+
+[ "${COPILOT_GITHUB_TOKEN:-}" = e2e-gh-token ] || die "COPILOT_GITHUB_TOKEN did not arrive through --env"
+[ -z "${OPENAI_API_KEY:-}" ] || die "the reviewer's key leaked into the dev workshop"
+[ -n "$session" ] || die "no --session-id"
+grep -q "You're helping Alex" "$HOME/.copilot/copilot-instructions.md" || die "setup did not install the instructions"
+[ "$(cat "$HOME/.fake-copilot-include-co-authored-by" 2>/dev/null)" = false ] || die "includeCoAuthoredBy is not false"
+[ "$(git config user.name)" = Alex ] || die "git identity is not Alex"
+
+case $prompt in
+  *"SLEEP FOREVER"*)
+    # One child in its own session, like a Node `detached` spawn, and one
+    # in the foreground: the orchestrator's `stop` must end both.
+    setsid sleep 3601 </dev/null >/dev/null 2>&1 &
+    sleep 3600
+    ;;
+  *"Greet the user"*)
+    printf 'hello\n# drafted with Copilot\n' > hello.txt
+    git add hello.txt
+    git commit -q -m "Add a greeting" -m "Co-authored-by: Copilot <copilot@github.com>"
+    printf 'notes for the agent\n' > AGENTS.md
+    git add AGENTS.md
+    git commit -q -m "Add notes"
+    printf 'scratch\n' > scratch.txt
+    answer "Adds hello.txt with a greeting."
+    ;;
+  *"uncommitted changes"*)
+    rm -f scratch.txt
+    answer "Removed a scratch file."
+    ;;
+  *"CI failed"*)
+    base=$(git rev-parse HEAD~2)
+    git reset -q --soft "$base"
+    printf 'hello\n' > hello.txt
+    git add -A
+    git commit -q -m "Add a greeting"
+    answer "Reworded the comment."
+    ;;
+  *"Say hello to the world."*)
+    printf 'hello world\n' > hello.txt
+    git commit -q -a -m "Greet the world"
+    answer 'Done. {"replies":[{"id":"c1","status":"fixed","note":"Great catch! It greets the world now."},{"id":"c2","status":"wontfix","note":"Lowercase matches the other files."}]}'
+    ;;
+  *)
+    die "unexpected prompt: ${prompt:0:200}"
+    ;;
+esac

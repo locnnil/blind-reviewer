@@ -1,0 +1,30 @@
+# The reviewer's workshop. Copy to ~/blind/review/.workshop/review.yaml and
+# clone the repository to ~/blind/review/src (it appears as /project/src).
+# Pinned like the dev definition; see dev.yaml.
+name: review
+base: ubuntu@26.04
+sdks:
+  - name: opencode
+  # + the same toolchain SDKs, so the reviewer can build and run tests
+actions:
+  # review [flags...] < prompt: one OpenCode turn with the read-only
+  # `review` agent that `blind-orchestrator setup` installs. The
+  # orchestrator appends --session <id> after the first round. It runs in
+  # blind-agent.scope for the reasons given in dev.yaml.
+  review: |
+    cd /project/src
+    exec systemd-run --user --scope --unit=blind-agent --collect --quiet \
+      -p TimeoutStopSec=10 -- \
+      opencode run --agent review --auto --format json "$@" "$(cat)"
+
+  # stop: ends the agent and everything it started (no-op if none runs).
+  stop: |
+    systemctl --user stop blind-agent.scope || [ $? -eq 5 ]
+
+  # import-bundle <branch> < bundle: the implementer's sanitized branch, as
+  # origin/<branch> (what the review prompt names) and checked out locally.
+  import-bundle: |
+    cat > /tmp/in.bundle
+    git -C /project/src fetch -q /tmp/in.bundle "+$1:refs/remotes/origin/$1"
+    git -C /project/src checkout -q -f -B "$1" "origin/$1"
+    rm -f /tmp/in.bundle
